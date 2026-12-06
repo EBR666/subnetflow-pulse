@@ -33,7 +33,7 @@ param(
 Set-StrictMode -Version 1.0
 $script:Interactive = $false
 $script:Name = 'subnetflow-pulse-win'
-$script:Version = '1.1.0'
+$script:Version = '1.1.1'
 $script:Proto = 'snf-pulse-v1'
 $script:ReportPath = '/api/pulse/v1/report'
 $script:MaxSkew = 300
@@ -268,19 +268,35 @@ function Read-PulseConfig([string]$Path) {
 
 function Read-PulseState {
   $p = Join-Path $script:DataDir 'state.json'
-  try { return Get-Content $p -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable } catch { return @{ next_after = 0; backoff = 60 } }
+  # -ErrorAction Stop: sin él, el archivo que aún no existe (primera ejecución) no llega al catch; el error salía en rojo y
+  # el estado quedaba vacío (backoff 0).
+  try {
+    $s = Get-Content -LiteralPath $p -Raw -Encoding utf8 -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    if ($s -is [hashtable]) { return $s }
+  } catch { }
+  return @{ next_after = 0; backoff = 60 }
 }
 
 function Save-PulseState([hashtable]$State) {
-  try { $State | ConvertTo-Json -Compress | Set-Content -Path (Join-Path $script:DataDir 'state.json') -Encoding utf8 } catch { }
+  try {
+    $State | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $script:DataDir 'state.json') -Encoding utf8 -ErrorAction Stop
+  } catch {
+    Write-PulseLog 'WARN' "no se pudo guardar el estado: $($_.Exception.Message)"
+  }
 }
 
 # --------------------------------------------------------------------------------------------------------------------
 # Envío
 # --------------------------------------------------------------------------------------------------------------------
-function Get-ForeignHint([string]$Detail) {
+function Get-ForeignHint([string]$Detail, [bool]$Cloudflare = $false, [bool]$HasCfAccess = $false, [int]$Status = 0) {
   if ($Detail -match 'cloudflareaccess\.com|Cloudflare-Access') {
     return "Cloudflare Access bloquea al agente ($Detail). Crea un token de servicio en Zero Trust → Access → Service Auth, dale acceso a /api/pulse/v1/report y guárdalo con: .\install.ps1 -CfAccess. Ver README, sección 7.1."
+  }
+  if ($Cloudflare -and $Status -eq 403) {
+    if (-not $HasCfAccess) {
+      return "Cloudflare rechazó el reporte ($Detail) y el agente no tiene token de servicio de Cloudflare Access. Si /api/pulse/v1/report está detrás de Access, guárdalo con: .\install.ps1 -CfAccess (README, sección 7.1). Si no, revisa el WAF y el modo de bots de Cloudflare."
+    }
+    return "Cloudflare rechazó el reporte ($Detail) aunque el agente envía un token de servicio. Revisa que ese token esté en la política Service Auth de la aplicación de Access de /api/pulse/v1/report, y el WAF y el modo de bots de Cloudflare."
   }
   return "la respuesta no viene de SubNetFlow ($Detail). Revisa la url y el proxy o WAF delante de SubNetFlow."
 }
@@ -305,10 +321,24 @@ function Send-PulseEnvelope($Conf, $Envelope) {
     $retry = 0
     if ($resp.Headers.RetryAfter -and $resp.Headers.RetryAfter.Delta) { $retry = [int]$resp.Headers.RetryAfter.Delta.TotalSeconds }
     try { $body = $text | ConvertFrom-Json -ErrorAction Stop } catch { $body = $null }
-    if ($null -eq $body -or $body -isnot [pscustomobject]) {
+    # SubNetFlow responde el sobre (200) o un JSON con `error` (401, 429…). Lo demás viene de lo que está delante
+    # (Cloudflare, un proxy o un WAF), aunque sea JSON: Cloudflare da sus errores en JSON, sin `error`, a quien pide
+    # application/json. Antes eso salía como "el servidor respondió 403: " sin más detalle.
+    $fromSnf = $body -is [pscustomobject] -and ($status -eq 200 -or $body.PSObject.Properties['error'])
+    if (-not $fromSnf) {
       $ctype = if ($resp.Content.Headers.ContentType) { $resp.Content.Headers.ContentType.MediaType } else { '?' }
+      $detail = "HTTP $status, $ctype"
       $auth = [string]($resp.Headers.WwwAuthenticate | Select-Object -First 1)
-      throw (Get-ForeignHint ("HTTP $status, $ctype" + $(if ($auth) { ", $($auth.Substring(0, [Math]::Min(60, $auth.Length)))" } else { '' })))
+      if ($auth) { $detail += ", $($auth.Substring(0, [Math]::Min(60, $auth.Length)))" }
+      $vals = $null
+      $cloudflare = $resp.Headers.TryGetValues('CF-Ray', [ref]$vals)
+      $vals = $null
+      if ($resp.Headers.TryGetValues('cf-mitigated', [ref]$vals)) { $detail += ", cf-mitigated: $(@($vals)[0])" }
+      if ($body -is [pscustomobject] -and $body.PSObject.Properties['title']) {
+        $title = [string]$body.title
+        $detail += ", «$($title.Substring(0, [Math]::Min(80, $title.Length)))»"
+      }
+      throw (Get-ForeignHint $detail $cloudflare ([bool]$Conf.CfAccess) $status)
     }
     return @{ Status = $status; Body = $body; Retry = $retry }
   } finally {

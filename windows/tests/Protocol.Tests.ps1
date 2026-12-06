@@ -53,5 +53,21 @@ foreach ($bad in @('', 'snfp_corto_x', $V.token.Replace('snfp_', 'snfx_'), ($V.t
   Test-Throws "token mal formado: '$($bad.Substring(0, [Math]::Min(12, $bad.Length)))' ($($bad.Length) caracteres)" { ConvertFrom-PulseToken $bad }
 }
 
+# Fuera del protocolo: la primera ejecución (sin state.json) y el mensaje cuando Cloudflare responde en lugar de SubNetFlow.
+Test-Case 'sin state.json, estado por defecto y sin error' {
+  $script:DataDir = Join-Path ([IO.Path]::GetTempPath()) "snfp-prueba-$([guid]::NewGuid())" # carpeta que no existe; solo se lee
+  $s = Read-PulseState
+  $s -is [hashtable] -and [long]$s.next_after -eq 0 -and [int]$s.backoff -eq 60
+}
+Test-Case '403 de Cloudflare sin token de servicio: pide -CfAccess' {
+  (Get-ForeignHint 'HTTP 403, application/json' $true $false 403) -like '*install.ps1 -CfAccess*'
+}
+Test-Case '403 de Cloudflare con token de servicio: revisar la política Service Auth' {
+  (Get-ForeignHint 'HTTP 403, application/json' $true $true 403) -like '*política Service Auth*'
+}
+Test-Case 'respuesta ajena sin Cloudflare: no viene de SubNetFlow' {
+  (Get-ForeignHint 'HTTP 502, text/html' $false $false 502) -like 'la respuesta no viene de SubNetFlow*'
+}
+
 if ($script:fail) { Write-Host "$($script:fail) prueba(s) fallaron." -ForegroundColor Red; exit 1 }
 Write-Host 'Todas las pruebas pasaron.' -ForegroundColor Green

@@ -7,7 +7,7 @@ contenedor LXC) con su consumo.
 
 | | |
 |---|---|
-| **Versión** | 1.1.0 |
+| **Versión** | 1.1.1 |
 | **Protocolo** | `snf-pulse-v1` (ver [PROTOCOL.md](PROTOCOL.md)) |
 | **Requisitos** | Proxmox VE 8 o 9, `python3` y `python3-cryptography` (paquete de Debian). En Windows, ver la sección 8 |
 | **Compatible con** | SubNetFlow 1.9.97 o posterior (Proxmox); 2.8.0 o posterior (Windows con Hyper-V) |

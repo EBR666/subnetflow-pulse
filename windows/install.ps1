@@ -95,7 +95,10 @@ if ($CfAccess) {
   $conf.cf_access_client_secret = Read-Secret 'Client Secret del token de servicio de Cloudflare Access'
   Save-Conf $conf
   Write-Host '✓ Token de servicio de Cloudflare Access guardado.' -ForegroundColor Green
-  if (-not $SetToken -and -not $Url) { exit 0 }
+  # Solo termina aquí si el agente ya está instalado (tarea registrada) y no se pidió nada más. Si la instalación anterior
+  # no terminó (por ejemplo, Cloudflare respondió 403 sin este token), sigue: copia el agente, prueba y registra la tarea.
+  $installed = [bool](Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction SilentlyContinue)
+  if ($installed -and -not $SetToken -and -not $Url -and -not $Upgrade) { exit 0 }
 }
 
 if ($Url) {

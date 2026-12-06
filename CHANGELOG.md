@@ -1,5 +1,26 @@
 # Changelog — SubNetFlow Pulse
 
+## 1.1.1 — 2026-12-06
+
+Correcciones del agente de Windows tras la primera instalación en un servidor real. El de Proxmox (`pulse.py`) no cambia;
+solo su número de versión.
+
+### Corregido
+- **Primera ejecución (`Read-PulseState`):** sin `state.json`, `Get-Content` mostraba un error en rojo que el `try` no
+  atrapaba, y el estado quedaba vacío: el aviso decía "reintento en 0 s". Ahora arranca con el estado por defecto, sin
+  error. Si no puede guardar el estado, lo anota en el registro.
+- **Un 403 de Cloudflare salía sin explicación:** "el servidor respondió 403: ", porque Cloudflare responde sus errores en
+  JSON (sin `error`) a quien pide `application/json`. Ahora una respuesta que no es el sobre ni un error de SubNetFlow se
+  trata como ajena, con su código, tipo, `cf-mitigated` y título. Si es un 403 de Cloudflare, el mensaje dice:
+  - sin token de servicio: que lo guarde con `.\install.ps1 -CfAccess`;
+  - con él: que revise la política Service Auth de la aplicación de Access, el WAF y el modo de bots.
+- **`install.ps1 -CfAccess` sin el agente instalado:** guardaba el token de servicio y terminaba, sin copiar el agente ni
+  registrar la tarea. Ahora solo termina ahí si la tarea ya existe; si no (una instalación que falló), sigue con la
+  instalación.
+- **Pruebas (`windows/tests/Protocol.Tests.ps1`):** el caso del token con un carácter de más probaba el token válido (en un
+  arreglo de PowerShell la coma pesa más que el `+`). Cuatro pruebas nuevas: la primera ejecución sin `state.json` y los
+  mensajes de una respuesta ajena.
+
 ## 1.1.0 — 2026-12-06
 
 Requiere SubNetFlow 2.8.0 o posterior para los servidores Windows. Los nodos Proxmox siguen sirviendo con 1.9.97 o posterior.
