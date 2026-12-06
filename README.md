@@ -1,15 +1,16 @@
 # SubNetFlow Pulse
 
-Agente para nodos **Proxmox VE** que mantiene al día el inventario de virtualización de **SubNetFlow**.
-Cada pocos minutos lee el estado del nodo y lo envía cifrado a tu instalación de SubNetFlow por su dominio público:
-CPU y RAM en uso, discos, almacenamiento, interfaces de red con su velocidad y cada VM y contenedor LXC con su consumo.
+Agente para nodos **Proxmox VE** y servidores **Windows con Hyper-V** que mantiene al día el inventario de virtualización
+de **SubNetFlow**. Cada pocos minutos lee el estado del nodo y lo envía cifrado a tu instalación de SubNetFlow por su
+dominio público: CPU y RAM en uso, discos, almacenamiento, interfaces de red con su velocidad y cada VM (y, en Proxmox, cada
+contenedor LXC) con su consumo.
 
 | | |
 |---|---|
-| **Versión** | 1.0.4 |
+| **Versión** | 1.1.0 |
 | **Protocolo** | `snf-pulse-v1` (ver [PROTOCOL.md](PROTOCOL.md)) |
-| **Requisitos** | Proxmox VE 8 o 9, `python3` y `python3-cryptography` (paquete de Debian) |
-| **Compatible con** | SubNetFlow 1.9.97 o posterior |
+| **Requisitos** | Proxmox VE 8 o 9, `python3` y `python3-cryptography` (paquete de Debian). En Windows, ver la sección 8 |
+| **Compatible con** | SubNetFlow 1.9.97 o posterior (Proxmox); 2.8.0 o posterior (Windows con Hyper-V) |
 | **Licencia** | Propietaria, de código visible (ver [LICENSE.md](LICENSE.md)) |
 
 ---
@@ -23,7 +24,8 @@ CPU y RAM en uso, discos, almacenamiento, interfaces de red con su velocidad y c
 5. [Operación](#5-operación)
 6. [Actualizar, cambiar el token y desinstalar](#6-actualizar-cambiar-el-token-y-desinstalar)
 7. [Solución de problemas](#7-solución-de-problemas)
-8. [Estructura del repositorio](#8-estructura-del-repositorio)
+8. [Windows Server con Hyper-V](#8-windows-server-con-hyper-v)
+9. [Estructura del repositorio](#9-estructura-del-repositorio)
 
 ---
 
@@ -141,14 +143,98 @@ hacia la página de inicio de sesión, también la del agente. Hay dos formas de
 
 En los dos casos, el resto del dominio sigue detrás de Access.
 
-## 8. Estructura del repositorio
+## 8. Windows Server con Hyper-V
+
+El agente de Windows (`windows/pulse.ps1`) habla el mismo protocolo que el de Proxmox, con el mismo token de la sede. No es
+un servicio: es una **tarea programada** que corre cada 5 minutos con la cuenta **SYSTEM**, envía un reporte y termina.
+
+| | |
+|---|---|
+| **Requisitos** | Windows Server 2019 o posterior con el rol Hyper-V, **PowerShell 7.4 o superior** (`winget install Microsoft.PowerShell`) y `git` |
+| **Compatible con** | SubNetFlow 2.8.0 o posterior |
+
+Windows PowerShell 5.1 (el que trae Windows) no sirve: no tiene AES-GCM. Sin el módulo de Hyper-V, el agente reporta solo
+el hardware del servidor.
+
+### 8.1 Instalación
+
+1. **En SubNetFlow**, igual que en Proxmox: **Virtualización → 📡 SubNetFlow Pulse → Crear agente** y copia el token.
+2. **En el servidor**, en PowerShell 7 (`pwsh`) **como administrador**:
+
+   ```powershell
+   git clone https://github.com/EBR666/subnetflow-pulse.git
+   cd subnetflow-pulse\windows
+   .\install.ps1 -Url https://subnetflow.ejemplo.com
+   ```
+
+   El instalador:
+   - pide el token sin mostrarlo (tres intentos);
+   - guarda la configuración en `%ProgramData%\SubNetFlowPulse\agent.json`, que solo pueden leer SYSTEM y el grupo
+     Administradores;
+   - copia el agente a `%ProgramFiles%\SubNetFlowPulse`;
+   - hace un reporte de prueba y, si sale bien, registra la tarea `\SubNetFlow\SubNetFlow Pulse`.
+
+   Si la directiva de ejecución no deja correr el script: `pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Url …`.
+
+3. **De vuelta en SubNetFlow:** el servidor aparece en el panel del agente con su nombre de equipo. Si no estaba
+   registrado, usa **Registrar nodo**: queda como nodo Hyper-V.
+
+### 8.2 Operación
+
+En PowerShell 7 como administrador (la configuración solo la leen SYSTEM y Administradores):
+
+```powershell
+Get-ScheduledTaskInfo -TaskPath '\SubNetFlow\' -TaskName 'SubNetFlow Pulse'   # última ejecución y resultado
+Get-Content "$env:ProgramData\SubNetFlowPulse\pulse.log" -Tail 20 -Wait        # registro
+& "$env:ProgramFiles\SubNetFlowPulse\pulse.ps1" dry-run    # lo que enviaría, en claro, sin enviarlo
+& "$env:ProgramFiles\SubNetFlowPulse\pulse.ps1" test       # un reporte ahora, con el resultado
+& "$env:ProgramFiles\SubNetFlowPulse\pulse.ps1" version
+```
+
+- **Intervalo:** la tarea corre cada 5 minutos. Si en SubNetFlow eliges un intervalo mayor, las ejecuciones intermedias
+  terminan sin reportar; uno de 1 minuto se cumple cada 5. El intervalo y las esperas tras un error quedan en
+  `%ProgramData%\SubNetFlowPulse\state.json`.
+- **Registro:** `pulse.log` guarda una línea por reporte o error, nunca el token. Al pasar de 1 MB pasa a `pulse.log.1` y empieza de nuevo.
+- **Qué envía:** el hardware (`Win32_ComputerSystem`, `Win32_Processor`, `Win32_PhysicalMemory`, `Win32_SystemEnclosure`),
+  los puertos físicos (`Get-NetAdapter -Physical`), las IP del servidor, los discos (`Get-PhysicalDisk`), los volúmenes
+  fijos, los switches virtuales (`Get-VMSwitch`) y cada VM (`Get-VM`): estado, generación, vCPU, memoria de inicio,
+  asignada y máxima, disco, consumo, switch, MAC, VLAN de acceso, IP y el sistema que informa el invitado (integración
+  KVP). No envía contraseñas, el contenido de las VM ni sus notas.
+
+### 8.3 Actualizar, cambiar el token y desinstalar
+
+```powershell
+cd subnetflow-pulse; git pull; cd windows
+.\install.ps1 -Upgrade        # copia la versión nueva y conserva la configuración
+.\install.ps1 -SetToken       # tras rotar el token en SubNetFlow
+.\install.ps1 -CfAccess       # token de servicio de Cloudflare Access (ver 7.1)
+.\uninstall.ps1               # quita la tarea y el programa (conserva la configuración)
+.\uninstall.ps1 -Purge        # también borra la configuración, el token, el estado y el registro
+```
+
+Por HTTP (solo en una red de pruebas) se instala con `-AllowHttp`. Los mensajes de la sección 7 son los mismos; la hora del
+servidor se revisa con `w32tm /query /status`.
+
+### 8.4 Pruebas del protocolo
+
+```powershell
+pwsh -NoProfile -File windows\tests\Protocol.Tests.ps1
+```
+
+Usan los vectores de `tests/vectors.json`, los mismos del agente de Python y de SubNetFlow, y no tocan la red ni Hyper-V.
+
+## 9. Estructura del repositorio
 
 ```
-pulse.py                    agente (recolección, cifrado y envío)
-install.sh / uninstall.sh   instalador y desinstalador
+pulse.py                    agente de Proxmox (recolección, cifrado y envío)
+install.sh / uninstall.sh   instalador y desinstalador de Proxmox
 subnetflow-pulse.service    servicio de systemd
+windows/pulse.ps1           agente de Windows con Hyper-V (PowerShell 7.4+)
+windows/install.ps1         instalador de Windows (tarea programada cada 5 min)
+windows/uninstall.ps1       desinstalador de Windows
+windows/tests/              pruebas del protocolo del agente de Windows
 PROTOCOL.md                 protocolo snf-pulse-v1
-tests/                      pruebas del protocolo (python3 -m unittest discover -s tests -v)
+tests/                      pruebas del protocolo (python3 -m unittest discover -s tests -v) y vectores compartidos
 LICENSE.md / SECURITY.md / CHANGELOG.md
 ```
 

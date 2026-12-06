@@ -1,5 +1,19 @@
 # Changelog — SubNetFlow Pulse
 
+## 1.1.0 — 2026-12-06
+
+Requiere SubNetFlow 2.8.0 o posterior para los servidores Windows. Los nodos Proxmox siguen sirviendo con 1.9.97 o posterior.
+
+### Nuevo
+- **Agente para Windows Server con Hyper-V** (`windows/pulse.ps1`), en PowerShell 7.4 o superior. Habla el mismo protocolo `snf-pulse-v1` que el de Proxmox (HKDF-SHA256, AES-256-GCM y zlib) y usa el mismo token de la sede. Windows PowerShell 5.1 no sirve: no trae AES-GCM.
+- **Qué reporta:** el hardware (fabricante, modelo, chasis, CPU, RAM con su tipo y ECC), los puertos físicos con su velocidad, las IP del servidor, los discos y los volúmenes, los switches virtuales y cada VM con su estado, generación, vCPU, memoria, disco, consumo, switch, MAC, VLAN de acceso, IP y el sistema que informa el invitado. Ver PROTOCOL.md, sección 4.1.
+- **Tarea programada** `\SubNetFlow\SubNetFlow Pulse`, cada 5 minutos con la cuenta SYSTEM, una sola instancia a la vez y un tope de 4 minutos. El intervalo que pide SubNetFlow y las esperas tras un error se guardan en `state.json`.
+- **`windows/install.ps1`** (`-Url`, `-SetToken`, `-CfAccess`, `-Upgrade`, `-AllowHttp`): pide el token sin mostrarlo, deja la configuración en `%ProgramData%\SubNetFlowPulse` con acceso solo para SYSTEM y Administradores (el agente se niega a leerla si Todos, Usuarios o Usuarios autenticados tienen acceso), hace un reporte de prueba y solo entonces registra la tarea. **`windows/uninstall.ps1`** (`-Purge`).
+- **Pruebas del protocolo** en PowerShell (`windows/tests/Protocol.Tests.ps1`) con los vectores compartidos de `tests/vectors.json`.
+
+### Cambiado
+- El agente de Proxmox (`pulse.py`) no cambia; solo su número de versión, que sigue al del repositorio.
+
 ## 1.0.4 — 2026-11-09
 
 ### Corregido

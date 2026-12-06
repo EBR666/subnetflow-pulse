@@ -1,6 +1,7 @@
 # Protocolo `snf-pulse-v1`
 
-Comunicación entre el agente SubNetFlow Pulse y una instalación de SubNetFlow. El agente lo implementa en `pulse.py`;
+Comunicación entre el agente SubNetFlow Pulse y una instalación de SubNetFlow. El agente lo implementa en `pulse.py`
+(Proxmox) y en `windows/pulse.ps1` (Windows con Hyper-V);
 el servidor, en `src/utils/pulse-crypto.js` y `src/services/pulse.js` de SubNetFlow. Los dos comparten los vectores de
 `tests/vectors.json`.
 
@@ -55,6 +56,28 @@ El mismo JSON que produce el comando de extracción de SubNetFlow (`"schema": "s
 - `ext`: `cpu_pct` (muestra de 1 s de `/proc/stat`), `dmi` (fabricante, modelo y tipo de chasis), `memory` (tipo, ECC y módulos de `dmidecode`), `nics` (puertos físicos con velocidad y estado) y `guests` (`ostype` y red de cada VM/LXC según su configuración).
 
 El servidor lo interpreta con `parseProxmoxNode`, que limita tamaños y descarta lo que no reconoce.
+
+### 4.1 Windows con Hyper-V (agente 1.1.0, SubNetFlow 2.8.0)
+
+El agente de Windows (`windows/pulse.ps1`) usa el mismo sobre, la misma llave y las mismas respuestas. Su reporte es el
+del comando de extracción de Hyper-V de SubNetFlow, con `"platform": "hyperv"`:
+
+| Campo | Contenido |
+|---|---|
+| `schema`, `platform`, `node` | `subnetflow-node-1`, `hyperv` y el nombre del equipo (`COMPUTERNAME`). |
+| `agent` | `{ "name": "subnetflow-pulse-win", "version": "1.1.0" }`. |
+| `os` | `caption` y `version` de `Win32_OperatingSystem`. De ahí sale la versión de Windows Server. |
+| `status` | `cpuinfo` (`model`, `sockets`, `cores`, `cpus`), `memory` (`total`, `used`, en bytes) y `uptime` (s). |
+| `ext` | `cpu_pct` (`LoadPercentage`), `dmi` (`vendor`, `product`, `chassis_type` SMBIOS), `memory` (`smbios_type` y `ecc_code` de `Win32_PhysicalMemory` y `Win32_PhysicalMemoryArray`) y `nics` (`name`, `desc`, `speed_mbps`, `state`, `mac`). |
+| `network` | IPv4 del servidor: `iface`, `address`, `prefix` y `gateway`. |
+| `vswitches` | `name`, `type` (`External`, `Internal`, `Private`), `uplink` y `mgmt`. |
+| `disks` | `model`, `serial`, `size` (bytes), `media` y `bus` de `Get-PhysicalDisk`. |
+| `storage` | Volúmenes fijos: `storage` (letra), `label`, `total`, `avail` y `fs`. |
+| `vms` | `id` (GUID), `name`, `state`, `generation`, `vcpus`, `mem_startup`, `mem_assigned`, `mem_max`, `dynamic`, `cpu_pct`, `uptime_s`, `disk_bytes`, `os` (del invitado, por KVP) y `nics` (`switch`, `mac`, `vlan` de acceso, `ips`). |
+
+El servidor lo interpreta con `parseHyperVNode` (`src/utils/hyperv-node.js`), al que llega por el mismo
+`parseProxmoxNode` cuando `platform` es `hyperv`. Como Hyper-V no tiene VMID, SubNetFlow deriva uno estable del GUID de la
+VM (100000–999999).
 
 ## 5. Respuestas
 
