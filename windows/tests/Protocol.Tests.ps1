@@ -48,8 +48,9 @@ Test-Throws 'rechaza la marca de tiempo alterada' {
 }
 Test-Throws 'rechaza un sobre fuera de la ventana de 5 min' { Open-PulseEnvelope $key 'req' $t.Id $vec }
 Test-Throws 'rechaza otro token' { Open-PulseEnvelope (Get-PulseKey $t.Id ('B' * 52)) 'req' $t.Id $vec -NoTimeCheck }
-foreach ($bad in @('', 'snfp_corto_x', $V.token.Replace('snfp_', 'snfx_'), $V.token + 'Z')) {
-  Test-Throws "token mal formado: '$($bad.Substring(0, [Math]::Min(12, $bad.Length)))'" { ConvertFrom-PulseToken $bad }
+# Entre paréntesis: en un arreglo la coma pesa más que el +, y `…, $V.token + 'Z'` agregaba el token válido y 'Z' sueltos.
+foreach ($bad in @('', 'snfp_corto_x', $V.token.Replace('snfp_', 'snfx_'), ($V.token + 'Z'))) {
+  Test-Throws "token mal formado: '$($bad.Substring(0, [Math]::Min(12, $bad.Length)))' ($($bad.Length) caracteres)" { ConvertFrom-PulseToken $bad }
 }
 
 if ($script:fail) { Write-Host "$($script:fail) prueba(s) fallaron." -ForegroundColor Red; exit 1 }
